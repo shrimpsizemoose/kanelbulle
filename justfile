@@ -34,11 +34,11 @@ db-up:
 
 # Read the explicitly selected database identity and existing tables. Requires psql.
 db-info:
-	@PGDATABASE="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" psql -X --set=ON_ERROR_STOP=1 --command='SELECT current_database(), current_user;' --command='\dt public.*'
+	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --command='SELECT current_database(), current_user;' --command='\dt public.*'
 
 # Operator action: apply the schema once to an empty database. Requires psql.
 db-init:
-	@PGDATABASE="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/schema.sql
+	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/schema.sql
 
 # Fast endpoint validation tests; no database connection.
 test:
@@ -46,4 +46,4 @@ test:
 
 # Run v2 locally after user-run db-init; requires database URL and service token.
 serve:
-	go run ./cmd/server
+	KANELBULLE_ADMIN_PREVIEW=1 go run ./cmd/server
