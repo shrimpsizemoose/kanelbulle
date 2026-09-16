@@ -1,0 +1,30 @@
+{{template "header" .}}
+      <div class="heading">
+        <p class="eyebrow"><a href="/admin">Курсы</a> / {{.Course.Code}}</p>
+        <h1>{{.Course.Name}}</h1>
+        <p class="intro">Лабораторные работы курса <strong>{{.Course.Code}}</strong>.</p>
+      </div>
+      <details class="new-course" {{if .Error}}open{{end}}>
+        <summary>Новая лабораторная</summary>
+        {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+        <form method="post" action="/admin/courses/{{.Course.ID}}">
+          <label>Код лабораторной<input name="code" value="{{.Code}}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required placeholder="01_intro" spellcheck="false" aria-describedby="lab-code-help"></label>
+          <small id="lab-code-help">Латинские буквы, цифры, дефис и подчёркивание. Этот код используется треккером.</small>
+          <label>Название<input name="name" value="{{.Name}}" maxlength="200" required placeholder="Знакомство с инструментами"></label>
+          <button type="submit">Добавить лабораторную</button>
+        </form>
+      </details>
+      <div class="section-label"><span>Лабораторные</span><span class="count" aria-label="Количество лабораторных">{{len .Labs}}</span></div>
+      {{if .Labs}}
+      <ul class="courses">
+        {{range .Labs}}
+        <li class="course"><span class="code">{{.Code}}</span><h2>{{.Name}}</h2></li>
+        {{end}}
+      </ul>
+      {{else}}
+      <section class="empty">
+        <h2>Лабораторных пока нет</h2>
+        <p>Добавьте первую лабораторную — её код понадобится для отправки событий.</p>
+      </section>
+      {{end}}
+{{template "footer" .}}

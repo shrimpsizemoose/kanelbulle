@@ -12,6 +12,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -30,7 +31,7 @@ func TestSchema(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/schema.sql", "/tmp/schema.sql", 0644))
-	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
+	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.Zero(t, code)
 	exec := func(query string, args ...any) {
@@ -68,7 +69,7 @@ func TestSchema(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO student_tokens(enrollment_id,token) VALUES (2,'test-token')`)
 	require.Error(t, err)
 	// Reinitialization must preserve existing data.
-	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
+	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.NotZero(t, code)
 	require.Equal(t, 4, scalar(`SELECT count(*) FROM analytics_events`))
@@ -77,10 +78,10 @@ func TestSchema(t *testing.T) {
 	require.NoError(t, err)
 	exec(`CREATE DATABASE rollback_test`)
 	require.NoError(t, container.CopyToContainer(ctx, append(body, []byte("\nSELECT 1/0;\n")...), "/tmp/failing.sql", 0644))
-	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "rollback_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/failing.sql"})
+	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "rollback_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/failing.sql"}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.NotZero(t, code)
-	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "rollback_test", "-X", "--set=ON_ERROR_STOP=1", "-c", `DO $$ BEGIN IF EXISTS (SELECT FROM pg_tables WHERE schemaname='public') THEN RAISE EXCEPTION 'partial schema'; END IF; END $$;`})
+	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "rollback_test", "-X", "--set=ON_ERROR_STOP=1", "-c", `DO $$ BEGIN IF EXISTS (SELECT FROM pg_tables WHERE schemaname='public') THEN RAISE EXCEPTION 'partial schema'; END IF; END $$;`}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.Zero(t, code)
 }

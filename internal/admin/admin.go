@@ -4,29 +4,72 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
-//go:embed courses.html
-var page string
+//go:embed *.html
+var pages embed.FS
 
-var coursesTemplate = template.Must(template.New("courses").Parse(page))
+var templates = template.Must(template.ParseFS(pages, "*.html"))
 
 type course struct {
+	ID   int64
 	Code string
 	Name string
 }
 
+type pageData struct {
+	Course  *course
+	Labs    []lab
+	Courses []course
+	Code    string
+	Name    string
+	Error   string
+}
+
 func NewHandler(db *sql.DB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		if !readRequest(w, r) {
+			return
+		}
+		data := pageData{}
+		status := http.StatusOK
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		rows, err := db.QueryContext(ctx, `SELECT code, display_name FROM courses ORDER BY code`)
+		if r.Method == http.MethodPost {
+			data.Code = strings.TrimSpace(r.PostForm.Get("code"))
+			data.Name = strings.TrimSpace(r.PostForm.Get("name"))
+			if !validText(data.Code, 64) || !validText(data.Name, 200) {
+				data.Error = "Укажите код (до 64 символов) и название (до 200 символов)."
+				status = http.StatusBadRequest
+			} else {
+				_, err := db.ExecContext(ctx, `INSERT INTO courses(code, display_name) VALUES ($1,$2)`, data.Code, data.Name)
+				var pgErr *pq.Error
+				switch {
+				case err == nil:
+					http.Redirect(w, r, "/admin", http.StatusSeeOther)
+					return
+				case errors.As(err, &pgErr) && pgErr.Code == "23505":
+					data.Error = "Курс с таким кодом уже существует."
+					status = http.StatusConflict
+				default:
+					log.Print("admin: cannot create course")
+					data.Error = "Не удалось сохранить курс. Попробуйте ещё раз."
+					status = http.StatusInternalServerError
+				}
+			}
+		}
+		rows, err := db.QueryContext(ctx, `SELECT id, code, display_name FROM courses ORDER BY code`)
 		if err != nil {
 			log.Print("admin: cannot load courses")
 			http.Error(w, "Cannot load courses", http.StatusInternalServerError)
@@ -34,26 +77,56 @@ func NewHandler(db *sql.DB) http.Handler {
 		}
 		defer rows.Close()
 
-		var courses []course
 		for rows.Next() {
 			var c course
-			if err := rows.Scan(&c.Code, &c.Name); err != nil {
+			if err := rows.Scan(&c.ID, &c.Code, &c.Name); err != nil {
 				http.Error(w, "Cannot load courses", http.StatusInternalServerError)
 				return
 			}
-			courses = append(courses, c)
+			data.Courses = append(data.Courses, c)
 		}
 		if err := rows.Err(); err != nil {
 			http.Error(w, "Cannot load courses", http.StatusInternalServerError)
 			return
 		}
-		var body bytes.Buffer
-		if err := coursesTemplate.Execute(&body, courses); err != nil {
-			log.Print("admin: cannot render courses")
-			http.Error(w, "Cannot render courses", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(body.Bytes())
+		render(w, "courses.html", status, data)
 	})
+}
+
+func validText(value string, limit int) bool {
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= limit && !strings.ContainsRune(value, '\x00')
+}
+
+func render(w http.ResponseWriter, name string, status int, data pageData) {
+	var body bytes.Buffer
+	if err := templates.ExecuteTemplate(&body, name, data); err != nil {
+		log.Print("admin: cannot render courses")
+		http.Error(w, "Cannot render courses", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body.Bytes())
+}
+
+func readRequest(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, HEAD, POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	if r.Method == http.MethodPost {
+		origin, err := url.Parse(r.Header.Get("Origin"))
+		if err != nil || origin.Host != r.Host || (origin.Scheme != "http" && origin.Scheme != "https") || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "Forbidden origin", http.StatusForbidden)
+			return false
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Invalid form", http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
 }

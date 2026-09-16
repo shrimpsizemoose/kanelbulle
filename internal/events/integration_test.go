@@ -15,6 +15,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -28,7 +29,7 @@ func TestEventEndpointPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, container.Terminate(context.Background())) }()
 	require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/schema.sql", "/tmp/schema.sql", 0644))
-	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "events_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
+	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "events_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.Zero(t, code)
 	dsn, err := container.ConnectionString(ctx, "sslmode=disable")

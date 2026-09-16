@@ -54,7 +54,8 @@ func run() error {
 	mux.Handle(tokens.Path, handler)
 	mux.Handle(events.Path, events.NewHandler(db))
 	if os.Getenv("KANELBULLE_ADMIN_PREVIEW") == "1" {
-		mux.Handle("GET /admin", admin.NewHandler(db))
+		mux.Handle("/admin", admin.NewHandler(db))
+		mux.Handle("/admin/courses/{course_id}", admin.NewCourseHandler(db))
 	}
 	addr := os.Getenv("KANELBULLE_LISTEN_ADDR")
 	if addr == "" {
