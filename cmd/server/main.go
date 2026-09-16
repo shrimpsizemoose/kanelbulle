@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/shrimpsizemoose/kanelbulle/internal/events"
 	"github.com/shrimpsizemoose/kanelbulle/internal/tokens"
 )
 
@@ -50,6 +51,7 @@ func run() error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(tokens.Path, handler)
+	mux.Handle(events.Path, events.NewHandler(db))
 	addr := os.Getenv("KANELBULLE_LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8433"

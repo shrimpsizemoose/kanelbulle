@@ -1,4 +1,3 @@
-// Package tokens implements PostgreSQL-backed enrollment token issuance.
 package tokens
 
 import (
@@ -46,9 +45,6 @@ func (r *Request) normalize() error {
 	return nil
 }
 
-// Issue binds and retrieves/creates a token in one transaction. The short course
-// lock serializes token requests within a course; unrelated courses remain independent.
-// NO KEY UPDATE allows concurrent foreign-key checks for analytics inserts.
 func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 	if err := req.normalize(); err != nil {
 		return Result{}, err
@@ -59,6 +55,7 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 	var courseID int64
+	// Serialize issuance per course without blocking foreign-key checks.
 	err = tx.QueryRowContext(ctx, `SELECT id FROM courses WHERE id=$1 FOR NO KEY UPDATE`, req.CourseID).Scan(&courseID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Result{}, ErrCourseNotFound

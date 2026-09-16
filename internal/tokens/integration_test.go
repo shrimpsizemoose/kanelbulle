@@ -27,7 +27,7 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(time.Minute)))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, container.Terminate(context.Background())) }()
-	require.NoError(t, container.CopyFileToContainer(ctx, "../../docs/v2/schema.sql", "/tmp/schema.sql", 0644))
+	require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/schema.sql", "/tmp/schema.sql", 0644))
 	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "tokens_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
 	require.NoError(t, err)
 	require.Zero(t, code)

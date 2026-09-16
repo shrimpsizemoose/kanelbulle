@@ -18,8 +18,6 @@ import (
 
 const Path = "/internal/v2/student-tokens"
 
-// NewHandler requires a dedicated service credential; it never falls back to
-// student tokens. Register it on Path without a method pattern to keep 405 JSON.
 func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 	if strings.TrimSpace(serviceToken) == "" {
 		return nil, fmt.Errorf("service token is required")
@@ -84,7 +82,7 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 		case errors.Is(err, ErrBindingConflict):
 			writeError(w, http.StatusConflict, "binding_conflict", "Enrollment is bound to another Telegram ID")
 		default:
-			// Database errors can contain row values and credentials. Never return them.
+			// Do not expose database errors containing tokens.
 			writeError(w, http.StatusInternalServerError, "internal_error", "Token request failed")
 		}
 	}), nil

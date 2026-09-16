@@ -16,7 +16,6 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Only a disposable container DSN is used, never application configuration.
 func TestSchema(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -30,8 +29,7 @@ func TestSchema(t *testing.T) {
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
 	defer db.Close()
-	// Exercise the same psql flags and SQL file as just db-init.
-	require.NoError(t, container.CopyFileToContainer(ctx, "../../docs/v2/schema.sql", "/tmp/schema.sql", 0644))
+	require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/schema.sql", "/tmp/schema.sql", 0644))
 	code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
 	require.NoError(t, err)
 	require.Zero(t, code)
@@ -69,13 +67,13 @@ func TestSchema(t *testing.T) {
 	require.Error(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO student_tokens(enrollment_id,token) VALUES (2,'test-token')`)
 	require.Error(t, err)
-	// A second initialization fails rather than replacing existing data.
+	// Reinitialization must preserve existing data.
 	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"})
 	require.NoError(t, err)
 	require.NotZero(t, code)
 	require.Equal(t, 4, scalar(`SELECT count(*) FROM analytics_events`))
-	// A late SQL error must roll back earlier DDL, as promised by the recipe.
-	body, err := os.ReadFile("../../docs/v2/schema.sql")
+	// A late SQL error must roll back earlier DDL.
+	body, err := os.ReadFile("../../sql/schema.sql")
 	require.NoError(t, err)
 	exec(`CREATE DATABASE rollback_test`)
 	require.NoError(t, container.CopyToContainer(ctx, append(body, []byte("\nSELECT 1/0;\n")...), "/tmp/failing.sql", 0644))
