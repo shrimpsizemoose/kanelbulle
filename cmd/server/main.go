@@ -1,73 +1,78 @@
 package main
 
 import (
-	"encoding/json"
-	"flag"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-
-	"github.com/shrimpsizemoose/trekker/logger"
-
-	"github.com/shrimpsizemoose/kanelbulle/internal/app"
-	"github.com/shrimpsizemoose/kanelbulle/internal/export"
-	"github.com/shrimpsizemoose/kanelbulle/internal/handlers"
-	"github.com/shrimpsizemoose/kanelbulle/internal/version"
+	_ "github.com/lib/pq"
+	"github.com/shrimpsizemoose/kanelbulle/internal/tokens"
 )
 
 func main() {
-	var configPath = flag.String("config", "config.toml", "Path to config file")
-	flag.Parse()
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	service, err := app.NewService(*configPath)
+func run() error {
+	dsn := os.Getenv("KANELBULLE_DATABASE_URL")
+	if dsn == "" {
+		return fmt.Errorf("KANELBULLE_DATABASE_URL is required")
+	}
+	credential := os.Getenv("KANELBULLE_SERVICE_TOKEN")
+	if credential == "" {
+		return fmt.Errorf("KANELBULLE_SERVICE_TOKEN is required")
+	}
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
-		logger.Error.Fatalf("Failed to load config: %v", err)
+		return fmt.Errorf("invalid PostgreSQL configuration")
 	}
-	defer service.Close()
-
-	if _, err := export.NewGSheetExporter(service.Config, service.Store); err != nil {
-		log.Fatalf("Failed to initialize Google Sheets exporter: %v", err)
+	defer db.Close()
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = db.PingContext(ctx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("cannot connect to PostgreSQL; check connection settings")
 	}
-
-	entryHandler := handlers.NewEntryHandler(service)
-
-	http.HandleFunc("POST /api/v1/{course}/analytics", entryHandler.HandleLabEvent)
-	http.HandleFunc("GET /api/v1/{course}/analytics", entryHandler.HandleLabInfo)
-	http.HandleFunc("GET /api/v1/{course}/analytics/finish", entryHandler.HandleLabFinishInfo)
-	http.HandleFunc("GET /api/v1/{course}/scoring", entryHandler.HandleScoring)
-
-	http.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Service-Version", version.Version)
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"status":                      "ok",
-			"version":                     version.Version,
-			"i_accidentally_orange_juice": "the_whole_thing",
-		})
-	})
-
-	http.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Service-Version", version.Version)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"version": version.Version,
-		})
-	})
-
-	http.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, "static/index.html")
-	})
-
-	http.Handle("/metrics", promhttp.Handler())
-
-	logger.Info.Printf("Starting kanelbulle server on %s", service.Config.Server.Port)
-	logger.Debug.Println("Requiring headers:")
-	for _, h := range service.Config.API.RequiredHeaders {
-		logger.Debug.Printf("  %s: %s", h.Name, h.Value)
+	handler, err := tokens.NewHandler(db, credential)
+	if err != nil {
+		return err
 	}
-	if err := http.ListenAndServe(service.Config.Server.Port, nil); err != nil {
-		logger.Error.Fatalf("Kanelbulle server failed: %v", err)
+	mux := http.NewServeMux()
+	mux.Handle(tokens.Path, handler)
+	addr := os.Getenv("KANELBULLE_LISTEN_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8433"
 	}
+	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	stop, cancelStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelStop()
+	serveError := make(chan error, 1)
+	log.Printf("Kanelbulle v2 listening on %s", addr)
+	go func() { serveError <- server.ListenAndServe() }()
+	select {
+	case err := <-serveError:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-stop.Done():
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			_ = server.Close()
+			return err
+		}
+	}
+	return nil
 }

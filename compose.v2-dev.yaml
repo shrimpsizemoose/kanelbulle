@@ -1,0 +1,20 @@
+# Isolated local v2 database. Does not use OysterPunk's Compose project or volume.
+name: kanelbulle-v2-dev
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: kanelbulle_dev
+      POSTGRES_USER: kanelbulle_dev
+      POSTGRES_PASSWORD: local-development-only
+    ports:
+      - "127.0.0.1:${KANELBULLE_DEV_PG_PORT:-55432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kanelbulle_dev -d kanelbulle_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  postgres_data:

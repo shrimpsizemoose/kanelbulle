@@ -35,3 +35,27 @@ tell-dependabot-issues:
 	@gh api repos/shrimpsizemoose/kanelbulle/dependabot/alerts \
 		--jq 'sort_by(.security_advisory.severity | {critical:0,high:1,medium:2,low:3}[.]) | .[] | [.state, .security_advisory.severity, .dependency.package.name, (.security_vulnerability.first_patched_version.identifier // "n/a"), .security_advisory.summary] | @tsv' \
 		| expand -t 12,22,56,66
+
+# Disposable PostgreSQL 17 schema/token tests; never uses the application database.
+test-db:
+	go test -tags=integration -count=1 -timeout=5m ./internal/schema ./internal/tokens
+
+# Operator action: start only the isolated local development database.
+db-up:
+	docker compose -f compose.v2-dev.yaml up -d --wait postgres
+
+# Read the explicitly selected database identity and existing tables. Requires psql.
+db-info:
+	@PGDATABASE="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" psql -X --set=ON_ERROR_STOP=1 --command='SELECT current_database(), current_user;' --command='\dt public.*'
+
+# Operator action: apply the schema once to an empty database. Requires psql.
+db-init:
+	@PGDATABASE="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=docs/v2/schema.sql
+
+# Fast token endpoint validation tests; no database connection.
+test:
+	go test ./internal/tokens ./cmd/server
+
+# Run v2 locally after user-run db-init; requires database URL and service token.
+serve:
+	go run ./cmd/server
