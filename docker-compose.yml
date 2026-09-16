@@ -1,42 +1,4 @@
 services:
-  redis:
-    image: "redis:7.0.0"
-    hostname: redis
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 30s
-      retries: 50
-    restart: always
-    volumes:
-      - ./redis_data:/data
-    command: redis-server --appendonly yes
-
-  postgres:
-    image: postgres:16-alpine
-    restart: always
-    environment:
-      POSTGRES_USER: kanelbulle
-      POSTGRES_PASSWORD: kanelbulle
-      POSTGRES_DB: kanelbulle
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./migrations:/docker-entrypoint-initdb.d
-
-  bot:
-    build:
-      context: .
-      dockerfile: Dockerfile.bot
-      args:
-        VERSION: ${VERSION:-dev}
-    image: ghcr.io/shrimpsizemoose/kanelbulle-bot:${VERSION:-dev}
-    depends_on:
-      - redis
-      - postgres
-    volumes:
-      - ./config:/config
-    entrypoint: ["/bot", "-config", "/config/config.toml"]
-
   server:
     build:
       context: .
@@ -44,16 +6,9 @@ services:
       args:
         VERSION: ${VERSION:-dev}
     image: ghcr.io/shrimpsizemoose/kanelbulle-server:${VERSION:-dev}
+    environment:
+      KANELBULLE_DATABASE_URL: ${KANELBULLE_DATABASE_URL:-}
+      KANELBULLE_SERVICE_TOKEN: ${KANELBULLE_SERVICE_TOKEN:-}
+      KANELBULLE_LISTEN_ADDR: :8433
     ports:
-      - "9999:9999"
-    depends_on:
-      - redis
-      - postgres
-    volumes:
-      - ./config:/config
-    entrypoint: ["server", "-config", "/config/config.toml"]
-
-volumes:
-  redis_data:
-  postgres_data:
-
+      - "127.0.0.1:8433:8433"

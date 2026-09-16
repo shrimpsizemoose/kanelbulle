@@ -29,8 +29,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build images
-        run: VERSION=${{ env.VERSION }} docker compose build bot server
+      - name: Build image
+        run: VERSION=${{ env.VERSION }} docker compose build server
 
-      - name: Push images
-        run: VERSION=${{ env.VERSION }} docker compose push bot server
+      - name: Push image
+        run: VERSION=${{ env.VERSION }} docker compose push server

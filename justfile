@@ -1,5 +1,4 @@
 version := `git describe --tags --always --dirty 2>/dev/null || echo "dev"`
-ldflags := "-X github.com/shrimpsizemoose/kanelbulle/internal/version.Version=" + version
 
 _:
 	@just --list
@@ -7,25 +6,14 @@ _:
 echo-version:
 	@echo current version = {{version}}
 
-get-pods:
-	kubectl get pods -n kanelbulle
-
-build: build-bot build-server build-exporter
-
-build-bot:
-	go build -ldflags "{{ldflags}}" -o bin/bot ./cmd/bot
-
-build-server:
-	go build -ldflags "{{ldflags}}" -o bin/server ./cmd/server
-
-build-exporter:
-	go build -ldflags "{{ldflags}}" -o bin/exporter ./cmd/exporter
+build:
+	go build -o bin/server ./cmd/server
 
 docker-build:
-	VERSION={{version}} docker compose build bot server
+	VERSION={{version}} docker compose build server
 
 docker-push:
-	VERSION={{version}} docker compose push bot server
+	VERSION={{version}} docker compose push server
 
 clean:
 	rm -rf bin/
@@ -38,7 +26,7 @@ tell-dependabot-issues:
 
 # Disposable PostgreSQL 17 schema/token/event tests; never uses the application database.
 test-db:
-	go test -tags=integration -count=1 -timeout=5m ./internal/schema ./internal/tokens ./internal/events
+	go test -tags=integration -count=1 -timeout=5m ./...
 
 # Operator action: start only the isolated local development database.
 db-up:
@@ -54,7 +42,7 @@ db-init:
 
 # Fast endpoint validation tests; no database connection.
 test:
-	go test ./internal/tokens ./internal/events ./cmd/server
+	go test ./...
 
 # Run v2 locally after user-run db-init; requires database URL and service token.
 serve:
