@@ -8,7 +8,7 @@
         <summary>Новый курс</summary>
         {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
         <form method="post" action="/admin">
-          <label>Код курса<input name="code" value="{{.Code}}" maxlength="64" required placeholder="DE26" spellcheck="false"></label>
+          <label>Код курса<input name="code" value="{{.Code}}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required placeholder="DE26" spellcheck="false"></label>
           <label>Название<input name="name" value="{{.Name}}" maxlength="200" required placeholder="Инженерия данных"></label>
           <button type="submit">Создать курс</button>
         </form>
@@ -17,7 +17,7 @@
       {{if .Courses}}
       <ul class="courses">
         {{range .Courses}}
-        <li class="course"><span class="code">{{.Code}}</span><h2><a href="/admin/courses/{{.ID}}">{{.Name}}</a></h2></li>
+        <li class="course"><span class="code">{{.Code}}</span><h2><a href="/admin/courses/{{.Code}}">{{.Name}}</a></h2></li>
         {{end}}
       </ul>
       {{else}}

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,10 +18,12 @@ import (
 	"github.com/lib/pq"
 )
 
-//go:embed *.html
+//go:embed *.html static/*
 var pages embed.FS
 
 var templates = template.Must(template.ParseFS(pages, "*.html"))
+
+var codePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type course struct {
 	ID   int64
@@ -29,12 +32,15 @@ type course struct {
 }
 
 type pageData struct {
-	Course  *course
-	Labs    []lab
-	Courses []course
-	Code    string
-	Name    string
-	Error   string
+	HasEvents bool
+	YAML      yamlPanel
+	Lab       *lab
+	Course    *course
+	Labs      []lab
+	Courses   []course
+	Code      string
+	Name      string
+	Error     string
 }
 
 func NewHandler(db *sql.DB) http.Handler {
@@ -49,8 +55,8 @@ func NewHandler(db *sql.DB) http.Handler {
 		if r.Method == http.MethodPost {
 			data.Code = strings.TrimSpace(r.PostForm.Get("code"))
 			data.Name = strings.TrimSpace(r.PostForm.Get("name"))
-			if !validText(data.Code, 64) || !validText(data.Name, 200) {
-				data.Error = "Укажите код (до 64 символов) и название (до 200 символов)."
+			if !codePattern.MatchString(data.Code) || !validText(data.Name, 200) {
+				data.Error = "Код: 1–64 латинских буквы, цифры, дефисы или подчёркивания. Название: 1–200 символов."
 				status = http.StatusBadRequest
 			} else {
 				_, err := db.ExecContext(ctx, `INSERT INTO courses(code, display_name) VALUES ($1,$2)`, data.Code, data.Name)
@@ -122,11 +128,15 @@ func readRequest(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "Forbidden origin", http.StatusForbidden)
 			return false
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return false
 		}
 	}
 	return true
+}
+
+func Static() http.Handler {
+	return http.FileServer(http.FS(pages))
 }

@@ -1,7 +1,7 @@
 -- Apply once to an empty database via just db-init.
 CREATE TABLE courses (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    code TEXT NOT NULL UNIQUE CHECK (length(code) BETWEEN 1 AND 64 AND code = btrim(code)),
+    code TEXT NOT NULL UNIQUE CONSTRAINT courses_code_format CHECK (code ~ '^[A-Za-z0-9_-]{1,64}$'),
     display_name TEXT NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 200)
 );
 

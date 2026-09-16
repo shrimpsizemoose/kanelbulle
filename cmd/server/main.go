@@ -55,7 +55,10 @@ func run() error {
 	mux.Handle(events.Path, events.NewHandler(db))
 	if os.Getenv("KANELBULLE_ADMIN_PREVIEW") == "1" {
 		mux.Handle("/admin", admin.NewHandler(db))
-		mux.Handle("/admin/courses/{course_id}", admin.NewCourseHandler(db))
+		mux.Handle("GET /admin/{$}", http.RedirectHandler("/admin", http.StatusTemporaryRedirect))
+		mux.Handle("/admin/courses/{course_code}", admin.NewCourseHandler(db))
+		mux.Handle("/admin/courses/{course_code}/labs/{lab_code}", admin.NewLabHandler(db))
+		mux.Handle("GET /admin/static/", http.StripPrefix("/admin/", admin.Static()))
 	}
 	addr := os.Getenv("KANELBULLE_LISTEN_ADDR")
 	if addr == "" {

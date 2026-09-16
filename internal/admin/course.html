@@ -4,10 +4,11 @@
         <h1>{{.Course.Name}}</h1>
         <p class="intro">Лабораторные работы курса <strong>{{.Course.Code}}</strong>.</p>
       </div>
+      <div class="course-layout"><section aria-label="Лабораторные">
       <details class="new-course" {{if .Error}}open{{end}}>
         <summary>Новая лабораторная</summary>
         {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-        <form method="post" action="/admin/courses/{{.Course.ID}}">
+        <form method="post" action="/admin/courses/{{.Course.Code}}">
           <label>Код лабораторной<input name="code" value="{{.Code}}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required placeholder="01_intro" spellcheck="false" aria-describedby="lab-code-help"></label>
           <small id="lab-code-help">Латинские буквы, цифры, дефис и подчёркивание. Этот код используется треккером.</small>
           <label>Название<input name="name" value="{{.Name}}" maxlength="200" required placeholder="Знакомство с инструментами"></label>
@@ -18,7 +19,7 @@
       {{if .Labs}}
       <ul class="courses">
         {{range .Labs}}
-        <li class="course"><span class="code">{{.Code}}</span><h2>{{.Name}}</h2></li>
+        <li class="course"><span class="code">{{.Code}}</span><h2><a href="/admin/courses/{{$.Course.Code}}/labs/{{.Code}}">{{.Name}}</a></h2></li>
         {{end}}
       </ul>
       {{else}}
@@ -27,4 +28,7 @@
         <p>Добавьте первую лабораторную — её код понадобится для отправки событий.</p>
       </section>
       {{end}}
+      </section>
+      {{template "yaml-panel" .}}
+      </div>
 {{template "footer" .}}

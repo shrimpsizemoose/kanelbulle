@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#eee6d3">
   <title>{{if .Course}}{{.Course.Name}}{{else}}Курсы{{end}} — Kanelbulle</title>
+  <script src="/admin/static/htmx.min.js" defer></script>
+  <script src="/admin/static/yaml-editor.js" defer></script>
+  <meta name="htmx-config" content='{"historyCacheSize":0,"allowEval":false}'>
   <style>
     :root {
       color-scheme: light;
@@ -63,6 +66,16 @@
     button:hover { background: var(--paper); }
     input:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--magenta); outline-offset: 3px; }
     .error { border-left: 4px solid var(--magenta); padding-left: .8rem; }
+    .course-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
+    .yaml-panel { border: 2px solid; padding: 1rem; min-width: 0; }
+    .yaml-panel h2 { margin-top: 0; }
+    textarea { width: 100%; min-height: 24rem; resize: vertical; padding: .8rem; border: 2px solid; border-radius: 0; background: var(--paper); color: var(--ink); font: .9rem/1.5 ui-monospace, monospace; tab-size: 2; }
+    textarea:focus-visible { outline: 3px solid var(--magenta); outline-offset: 3px; }
+    .confirmation { display: flex; align-items: center; gap: .6rem; }
+    .confirmation input { width: auto; accent-color: var(--magenta); }
+    .yaml-actions { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+    .yaml-changes { padding-left: 1.2rem; overflow-wrap: anywhere; }
+    @media (max-width: 850px) { .course-layout { grid-template-columns: 1fr; } }
     footer { margin-top: 3rem; border-top: 2px solid; padding-top: .75rem; font: .75rem ui-monospace, monospace; }
     @media (max-width: 540px) {
       .masthead { align-items: flex-start; flex-direction: column; gap: .4rem; }

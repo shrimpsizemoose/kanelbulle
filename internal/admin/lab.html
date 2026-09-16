@@ -1,0 +1,21 @@
+{{template "header" .}}
+<div class="heading">
+  <p class="eyebrow"><a href="/admin">Курсы</a> / <a href="/admin/courses/{{.Course.Code}}">{{.Course.Code}}</a> / {{.Lab.Code}}</p>
+  <h1>{{.Lab.Name}}</h1>
+  <p class="intro">Код лабораторной: <strong>{{.Lab.Code}}</strong></p>
+</div>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .HasEvents}}
+<p>У лабораторной есть события. Удаление недоступно, чтобы сохранить историю.</p>
+{{else}}
+<details class="new-course" {{if .Error}}open{{end}}>
+  <summary>Удалить лабораторную</summary>
+  <p>Лабораторная «{{.Lab.Name}}» ({{.Lab.Code}}) будет удалена. Это действие нельзя отменить.</p>
+  <form method="post" action="/admin/courses/{{.Course.Code}}/labs/{{.Lab.Code}}">
+    <input type="hidden" name="lab_id" value="{{.Lab.ID}}">
+    <label class="confirmation"><input type="checkbox" name="confirm" value="delete" required> Подтверждаю удаление</label>
+    <button type="submit">Удалить лабораторную</button>
+  </form>
+</details>
+{{end}}
+{{template "footer" .}}

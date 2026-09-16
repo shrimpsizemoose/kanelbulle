@@ -1,0 +1,28 @@
+{{define "yaml-panel"}}
+<aside class="yaml-panel" id="yaml-panel" aria-label="Редактирование YAML">
+  <h2>Курс в YAML</h2>
+  <p>ID определяет лабораторную: с ним можно менять код и название, без него создаётся новая. Пропущенные лабы сохраняются. Удаление — на странице лабы.</p>
+  {{if .YAML.Error}}<p class="error" role="alert">{{.YAML.Error}}</p>{{end}}
+  <form method="post" action="/admin/courses/{{.Course.Code}}">
+    <label for="course-yaml">YAML</label>
+    <textarea id="course-yaml" name="yaml" aria-describedby="yaml-keys" spellcheck="false" required {{if .YAML.Ready}}readonly{{end}}>{{.YAML.Text}}</textarea>
+    <small id="yaml-keys">Tab / Shift+Tab — отступ, Enter — сохранить отступ. Esc, затем Tab — выйти из редактора.</small>
+    <input type="hidden" name="version" value="{{.YAML.Version}}">
+    <div class="yaml-actions">
+      {{if .YAML.Ready}}
+      <button name="action" value="yaml-edit" hx-post="/admin/courses/{{.Course.Code}}" hx-target="#yaml-panel" hx-swap="outerHTML" hx-vals='{"action":"yaml-edit"}'>Редактировать</button>
+      {{else}}
+      <button name="action" value="yaml-preview" hx-post="/admin/courses/{{.Course.Code}}" hx-target="#yaml-panel" hx-swap="outerHTML" hx-vals='{"action":"yaml-preview"}'>Проверить</button>
+      {{end}}
+      <a href="/admin/courses/{{.Course.Code}}">Загрузить из базы</a>
+    </div>
+    {{if .YAML.Ready}}
+    <section aria-label="Предпросмотр изменений" aria-live="polite">
+      <h3>Будут применены изменения</h3>
+      <ul class="yaml-changes">{{range .YAML.Changes}}<li>{{.}}</li>{{end}}</ul>
+      <button name="action" value="yaml-apply">Применить</button>
+    </section>
+    {{end}}
+  </form>
+</aside>
+{{end}}
