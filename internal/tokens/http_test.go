@@ -12,7 +12,7 @@ import (
 func TestRequestValidation(t *testing.T) {
 	handler, err := NewHandler(nil, "service-secret")
 	require.NoError(t, err)
-	valid := `{"course_id":1,"telegram_id":123}`
+	valid := `{"course_id":1,"student_id":"ivan.ivanov","telegram_id":123}`
 	for _, tc := range []struct {
 		name, method, auth, contentType, body string
 		status                                int
@@ -28,13 +28,16 @@ func TestRequestValidation(t *testing.T) {
 		{"null", "POST", "Bearer service-secret", "application/json", "null", 400, "invalid_request"},
 		{"array", "POST", "Bearer service-secret", "application/json", "[]", 400, "invalid_request"},
 		{"trailing", "POST", "Bearer service-secret", "application/json", valid + "{}", 400, "invalid_request"},
-		{"unknown field", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"student_id":"injected"}`, 400, "invalid_request"},
+		{"unknown field", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"student_id":"ivan","telegram_id":123,"telegram_username":"ivan"}`, 400, "invalid_request"},
 		{"missing ID", "POST", "Bearer service-secret", "application/json", `{"course_id":1}`, 400, "invalid_request"},
 		{"negative ID", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":-1}`, 400, "invalid_request"},
 		{"fractional ID", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":1.5}`, 400, "invalid_request"},
 		{"overflow", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":9223372036854775808}`, 400, "invalid_request"},
-		{"bad username", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"telegram_username":"@@ivan"}`, 400, "invalid_request"},
-		{"empty handle", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"telegram_username":"@"}`, 400, "invalid_request"},
+		{"missing student", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123}`, 400, "invalid_request"},
+		{"empty student", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"student_id":""}`, 400, "invalid_request"},
+		{"whitespace student", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"student_id":" ivan "}`, 400, "invalid_request"},
+		{"NUL student", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"student_id":"iv\u0000an"}`, 400, "invalid_request"},
+		{"long student", "POST", "Bearer service-secret", "application/json", `{"course_id":1,"telegram_id":123,"student_id":"` + strings.Repeat("я", 129) + `"}`, 400, "invalid_request"},
 		{"oversized", "POST", "Bearer service-secret", "application/json", valid + strings.Repeat(" ", 4096), 413, "request_too_large"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

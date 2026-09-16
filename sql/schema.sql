@@ -9,19 +9,11 @@ CREATE TABLE enrollments (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     course_id BIGINT NOT NULL REFERENCES courses(id),
     student_id TEXT NOT NULL CHECK (length(student_id) BETWEEN 1 AND 128 AND student_id = btrim(student_id)),
-    telegram_id BIGINT CHECK (telegram_id > 0),
-    telegram_username TEXT CHECK (
-        telegram_username ~ '^[a-z0-9_]{1,64}$'
-    ),
-    CHECK (telegram_id IS NOT NULL OR telegram_username IS NOT NULL),
+    telegram_id BIGINT NOT NULL CHECK (telegram_id > 0),
     UNIQUE (course_id, student_id),
     UNIQUE (course_id, telegram_id),
     UNIQUE (course_id, id)
 );
-
--- Bound usernames are metadata; only unbound matches must be unique.
-CREATE UNIQUE INDEX enrollments_unbound_username
-    ON enrollments (course_id, telegram_username) WHERE telegram_id IS NULL;
 
 CREATE TABLE labs (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

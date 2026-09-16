@@ -46,8 +46,12 @@ test:
 
 # Run v2 locally after user-run db-init; requires database URL and service token.
 serve:
-	KANELBULLE_ADMIN_PREVIEW=1 go run ./cmd/server
+	go run ./cmd/server
 
 # Apply the course handle constraint to an existing database once.
 db-course-codes:
 	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/002_course_code_format.sql
+
+# Require numeric Telegram bindings and remove obsolete username matching.
+db-pank-enrollments:
+	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/003_pank_enrollments.sql

@@ -47,8 +47,7 @@ func TestSchema(t *testing.T) {
 	exec(`INSERT INTO enrollments(course_id,student_id,telegram_id) VALUES (1,'ivan',123),(2,'ivan',123)`)
 	_, err = db.ExecContext(ctx, `INSERT INTO enrollments(course_id,student_id,telegram_id) VALUES (1,'other',123)`)
 	require.Error(t, err)
-	exec(`INSERT INTO enrollments(course_id,student_id,telegram_username) VALUES (1,'pending','someone')`)
-	_, err = db.ExecContext(ctx, `INSERT INTO enrollments(course_id,student_id,telegram_username) VALUES (1,'duplicate','someone')`)
+	_, err = db.ExecContext(ctx, `INSERT INTO enrollments(course_id,student_id) VALUES (1,'unbound')`)
 	require.Error(t, err)
 	exec(`INSERT INTO labs(course_id,code,display_name) VALUES (1,'01','First'),(2,'01','First')`)
 	for _, ids := range []string{"1,2,1", "1,1,2"} {
@@ -84,4 +83,27 @@ func TestSchema(t *testing.T) {
 	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "rollback_test", "-X", "--set=ON_ERROR_STOP=1", "-c", `DO $$ BEGIN IF EXISTS (SELECT FROM pg_tables WHERE schemaname='public') THEN RAISE EXCEPTION 'partial schema'; END IF; END $$;`}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	require.Zero(t, code)
+
+	t.Run("upgrade Pank enrollments", func(t *testing.T) {
+		exec(`ALTER TABLE enrollments ALTER COLUMN telegram_id DROP NOT NULL,
+   ADD COLUMN telegram_username TEXT,
+   ADD CONSTRAINT old_identity CHECK(telegram_id IS NOT NULL OR telegram_username IS NOT NULL)`)
+		exec(`CREATE UNIQUE INDEX enrollments_unbound_username ON enrollments(course_id,telegram_username) WHERE telegram_id IS NULL`)
+		exec(`INSERT INTO enrollments(course_id,student_id,telegram_username) VALUES (1,'pending','pending')`)
+		require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/003_pank_enrollments.sql", "/tmp/pank.sql", 0644))
+		apply := func() int {
+			code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/pank.sql"}, tcexec.Multiplexed())
+			require.NoError(t, err)
+			return code
+		}
+		require.NotZero(t, apply())
+		require.Equal(t, 1, scalar(`SELECT count(*) FROM information_schema.columns WHERE table_name='enrollments' AND column_name='telegram_username'`))
+		exec(`UPDATE enrollments SET telegram_id=789 WHERE student_id='pending'`)
+		require.Zero(t, apply())
+		require.Zero(t, scalar(`SELECT count(*) FROM information_schema.columns WHERE table_name='enrollments' AND column_name='telegram_username'`))
+		require.Equal(t, 1, scalar(`SELECT count(*) FROM student_tokens WHERE token='test-token'`))
+		require.Equal(t, 4, scalar(`SELECT count(*) FROM analytics_events`))
+		_, err := db.ExecContext(ctx, `INSERT INTO enrollments(course_id,student_id) VALUES (1,'missing-telegram')`)
+		require.Error(t, err)
+	})
 }

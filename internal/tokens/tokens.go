@@ -6,24 +6,20 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"regexp"
 	"strings"
-
-	"github.com/lib/pq"
+	"unicode/utf8"
 )
 
 var (
 	ErrInvalidRequest  = errors.New("invalid request")
 	ErrCourseNotFound  = errors.New("course not found")
-	ErrNotEnrolled     = errors.New("not enrolled")
-	ErrBindingConflict = errors.New("Telegram binding conflicts with an existing enrollment")
-	usernamePattern    = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	ErrBindingConflict = errors.New("Student and Telegram IDs conflict with an existing enrollment")
 )
 
 type Request struct {
-	CourseID         int64  `json:"course_id"`
-	TelegramID       int64  `json:"telegram_id"`
-	TelegramUsername string `json:"telegram_username,omitempty"`
+	CourseID   int64  `json:"course_id"`
+	StudentID  string `json:"student_id"`
+	TelegramID int64  `json:"telegram_id"`
 }
 
 type Result struct {
@@ -33,20 +29,17 @@ type Result struct {
 	Created   bool   `json:"created"`
 }
 
-func (r *Request) normalize() error {
-	usernameProvided := strings.TrimSpace(r.TelegramUsername) != ""
-	r.TelegramUsername = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.TelegramUsername), "@"))
-	if r.CourseID <= 0 || r.TelegramID <= 0 {
-		return ErrInvalidRequest
-	}
-	if usernameProvided && !usernamePattern.MatchString(r.TelegramUsername) {
+func (r Request) validate() error {
+	if r.CourseID <= 0 || r.TelegramID <= 0 || r.StudentID == "" ||
+		!utf8.ValidString(r.StudentID) || utf8.RuneCountInString(r.StudentID) > 128 ||
+		strings.TrimSpace(r.StudentID) != r.StudentID || strings.ContainsRune(r.StudentID, '\x00') {
 		return ErrInvalidRequest
 	}
 	return nil
 }
 
 func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
-	if err := req.normalize(); err != nil {
+	if err := req.validate(); err != nil {
 		return Result{}, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -64,40 +57,18 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	result := Result{CourseID: courseID}
+	result := Result{CourseID: courseID, StudentID: req.StudentID}
 	var enrollmentID int64
-	err = tx.QueryRowContext(ctx, `SELECT id, student_id FROM enrollments
-  WHERE course_id=$1 AND telegram_id=$2 FOR UPDATE`, courseID, req.TelegramID).Scan(&enrollmentID, &result.StudentID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO enrollments(course_id,student_id,telegram_id)
+  VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, courseID, req.StudentID, req.TelegramID).Scan(&enrollmentID)
 	if errors.Is(err, sql.ErrNoRows) {
-		if req.TelegramUsername == "" {
-			return Result{}, ErrInvalidRequest
-		}
-		err = tx.QueryRowContext(ctx, `SELECT id, student_id FROM enrollments
-   WHERE course_id=$1 AND telegram_username=$2 AND telegram_id IS NULL FOR UPDATE`, courseID, req.TelegramUsername).Scan(&enrollmentID, &result.StudentID)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM enrollments
+   WHERE course_id=$1 AND student_id=$2 AND telegram_id=$3 FOR UPDATE`, courseID, req.StudentID, req.TelegramID).Scan(&enrollmentID)
 		if errors.Is(err, sql.ErrNoRows) {
-			var claimed bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM enrollments
-    WHERE course_id=$1 AND telegram_username=$2 AND telegram_id IS NOT NULL)`, courseID, req.TelegramUsername).Scan(&claimed)
-			if err != nil {
-				return Result{}, err
-			}
-			if claimed {
-				return Result{}, ErrBindingConflict
-			}
-			return Result{}, ErrNotEnrolled
+			return Result{}, ErrBindingConflict
 		}
-		if err != nil {
-			return Result{}, err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE enrollments SET telegram_id=$1 WHERE id=$2`, req.TelegramID, enrollmentID)
-		if err != nil {
-			var pgErr *pq.Error
-			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-				return Result{}, ErrBindingConflict
-			}
-			return Result{}, err
-		}
-	} else if err != nil {
+	}
+	if err != nil {
 		return Result{}, err
 	}
 

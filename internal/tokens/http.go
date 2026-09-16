@@ -63,10 +63,6 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Expected a single JSON object")
 			return
 		}
-		if err := req.normalize(); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Invalid course ID, Telegram ID or username")
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		result, err := Issue(ctx, db, *req)
@@ -74,13 +70,11 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 		case err == nil:
 			_ = json.NewEncoder(w).Encode(result)
 		case errors.Is(err, ErrInvalidRequest):
-			writeError(w, http.StatusBadRequest, "invalid_request", "Username is required for initial matching")
+			writeError(w, http.StatusBadRequest, "invalid_request", "Expected positive course_id and telegram_id, and student_id of 1-128 characters without outer whitespace")
 		case errors.Is(err, ErrCourseNotFound):
 			writeError(w, http.StatusNotFound, "course_not_found", "Course not found")
-		case errors.Is(err, ErrNotEnrolled):
-			writeError(w, http.StatusNotFound, "not_enrolled", "No matching enrollment")
 		case errors.Is(err, ErrBindingConflict):
-			writeError(w, http.StatusConflict, "binding_conflict", "Enrollment is bound to another Telegram ID")
+			writeError(w, http.StatusConflict, "binding_conflict", "Student ID or Telegram ID is already bound to a different enrollment")
 		default:
 			// Do not expose database errors containing tokens.
 			writeError(w, http.StatusInternalServerError, "internal_error", "Token request failed")
