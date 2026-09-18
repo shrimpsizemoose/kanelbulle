@@ -16,9 +16,10 @@ import (
 )
 
 type courseDocument struct {
-	Code string `yaml:"code"`
-	Name string `yaml:"name"`
-	Labs []lab  `yaml:"labs"`
+	TokenPrefix string `yaml:"token_prefix"`
+	Code        string `yaml:"code"`
+	Name        string `yaml:"name"`
+	Labs        []lab  `yaml:"labs"`
 }
 
 type yamlPanel struct {
@@ -33,7 +34,7 @@ func encodeCourse(c course, labs []lab) string {
 	if labs == nil {
 		labs = []lab{}
 	}
-	body, _ := yaml.Marshal(courseDocument{Code: c.Code, Name: c.Name, Labs: labs})
+	body, _ := yaml.Marshal(courseDocument{Code: c.Code, Name: c.Name, TokenPrefix: c.TokenPrefix, Labs: labs})
 	return string(body)
 }
 
@@ -54,6 +55,9 @@ func parseCourse(text string) (courseDocument, error) {
 	}
 	if !codePattern.MatchString(doc.Code) || !validText(doc.Name, 200) || strings.TrimSpace(doc.Name) != doc.Name {
 		return doc, errors.New("Проверьте код и название курса: код — 1–64 латинских буквы, цифры, дефисы или подчёркивания; название — 1–200 символов без пробелов по краям.")
+	}
+	if !tokenPrefixPattern.MatchString(doc.TokenPrefix) {
+		return doc, errors.New("token_prefix: 2–32 латинских буквы, цифры или дефисы; начинается с буквы или цифры, заканчивается дефисом.")
 	}
 	seen := map[string]bool{}
 	seenIDs := map[int64]bool{}
@@ -83,6 +87,9 @@ func previewCourse(c course, labs []lab, doc courseDocument) []string {
 	}
 	if c.Name != doc.Name {
 		changes = append(changes, fmt.Sprintf("Название курса: %s → %s", c.Name, doc.Name))
+	}
+	if c.TokenPrefix != doc.TokenPrefix {
+		changes = append(changes, fmt.Sprintf("Префикс новых токенов: %s → %s (выданные токены сохранятся)", c.TokenPrefix, doc.TokenPrefix))
 	}
 	existing := map[int64]lab{}
 	for _, l := range labs {
@@ -120,7 +127,7 @@ func applyCourse(ctx context.Context, db *sql.DB, id int64, version string, doc 
 	}
 	defer tx.Rollback()
 	c := course{ID: id}
-	if err = tx.QueryRowContext(ctx, `SELECT code,display_name FROM courses WHERE id=$1 FOR UPDATE`, id).Scan(&c.Code, &c.Name); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT code,display_name,token_prefix FROM courses WHERE id=$1 FOR UPDATE`, id).Scan(&c.Code, &c.Name, &c.TokenPrefix); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,code,display_name FROM labs WHERE course_id=$1 ORDER BY code`, id)
@@ -137,7 +144,7 @@ func applyCourse(ctx context.Context, db *sql.DB, id int64, version string, doc 
 	if err = validateLabEdits(labs, doc.Labs); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE courses SET code=$1,display_name=$2 WHERE id=$3`, doc.Code, doc.Name, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE courses SET code=$1,display_name=$2,token_prefix=$3 WHERE id=$4`, doc.Code, doc.Name, doc.TokenPrefix, id); err != nil {
 		return err
 	}
 	for _, l := range doc.Labs {

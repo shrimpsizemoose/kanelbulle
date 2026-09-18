@@ -67,6 +67,22 @@ func TestSchema(t *testing.T) {
 	require.Error(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO student_tokens(enrollment_id,token) VALUES (2,'test-token')`)
 	require.Error(t, err)
+	t.Run("upgrade course token prefix", func(t *testing.T) {
+		exec(`ALTER TABLE courses DROP COLUMN token_prefix`)
+		migration, err := os.ReadFile("../../sql/004_course_token_prefix.sql")
+		require.NoError(t, err)
+		exec(string(migration))
+		var prefix, token string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT token_prefix FROM courses WHERE id=1`).Scan(&prefix))
+		require.Equal(t, "knb2-", prefix)
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT token FROM student_tokens WHERE enrollment_id=1`).Scan(&token))
+		require.Equal(t, "test-token", token)
+		for _, invalid := range []string{"", "no_dash", "trailing-\n", "-start-"} {
+			_, err := db.ExecContext(ctx, `UPDATE courses SET token_prefix=$1 WHERE id=1`, invalid)
+			require.Error(t, err, invalid)
+		}
+	})
+
 	// Reinitialization must preserve existing data.
 	code, _, err = container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/schema.sql"}, tcexec.Multiplexed())
 	require.NoError(t, err)
@@ -90,7 +106,7 @@ func TestSchema(t *testing.T) {
    ADD CONSTRAINT old_identity CHECK(telegram_id IS NOT NULL OR telegram_username IS NOT NULL)`)
 		exec(`CREATE UNIQUE INDEX enrollments_unbound_username ON enrollments(course_id,telegram_username) WHERE telegram_id IS NULL`)
 		exec(`INSERT INTO enrollments(course_id,student_id,telegram_username) VALUES (1,'pending','pending')`)
-		require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/003_pank_enrollments.sql", "/tmp/pank.sql", 0644))
+		require.NoError(t, container.CopyFileToContainer(ctx, "../../sql/003_punk_enrollments.sql", "/tmp/pank.sql", 0644))
 		apply := func() int {
 			code, _, err := container.Exec(ctx, []string{"psql", "-U", "test", "-d", "schema_test", "-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=/tmp/pank.sql"}, tcexec.Multiplexed())
 			require.NoError(t, err)

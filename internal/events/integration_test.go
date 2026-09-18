@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/shrimpsizemoose/kanelbulle/internal/tokens"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -63,7 +64,7 @@ func TestEventEndpointPostgres(t *testing.T) {
 		mux.ServeHTTP(res, req)
 		return res
 	}
-	const path = "/api/v2/courses/1/labs/01/events"
+	const path = "/api/v2/courses/A/labs/01/events"
 	const valid = `{"event_type":"000_lab_start","_run_id":"run"}`
 	receipt := func(res *httptest.ResponseRecorder) Receipt {
 		require.Equal(t, 201, res.Code, res.Body.String())
@@ -80,12 +81,14 @@ func TestEventEndpointPostgres(t *testing.T) {
 			code                           string
 		}{
 			{path, "unknown", "application/json", valid, 401, "unauthorized"},
-			{"/api/v2/courses/999/labs/missing/events", "unknown", "application/json", valid, 401, "unauthorized"},
+			{"/api/v2/courses/missing/labs/missing/events", "unknown", "application/json", valid, 401, "unauthorized"},
 			{path, "service-credential", "application/json", valid, 401, "unauthorized"},
+			{"/api/v2/courses/1/labs/01/events", "student-a", "application/json", valid, 403, "course_mismatch"},
+			{"/api/v2/courses/a/labs/01/events", "student-a", "application/json", valid, 403, "course_mismatch"},
 			{path, "student-b", "application/json", valid, 403, "course_mismatch"},
-			{"/api/v2/courses/999/labs/missing/events", "student-a", "application/json", valid, 403, "course_mismatch"},
-			{"/api/v2/courses/1/labs/missing/events", "student-a", "application/json", valid, 404, "lab_not_found"},
-			{"/api/v2/courses/nope/labs/01/events", "student-a", "application/json", valid, 400, "invalid_request"},
+			{"/api/v2/courses/missing/labs/missing/events", "student-a", "application/json", valid, 403, "course_mismatch"},
+			{"/api/v2/courses/A/labs/missing/events", "student-a", "application/json", valid, 404, "lab_not_found"},
+			{"/api/v2/courses/bad%20code/labs/01/events", "student-a", "application/json", valid, 400, "invalid_request"},
 			{path, "student-a", "text/plain", valid, 415, "unsupported_media_type"},
 			{path, "student-a", "application/json", `{"event_type":"start"}`, 400, "invalid_request"},
 			{path, "student-a", "application/json", valid + strings.Repeat(" ", 64*1024), 413, "request_too_large"},
@@ -163,5 +166,46 @@ func TestEventEndpointPostgres(t *testing.T) {
 		require.NotContains(t, res.Body.String(), "fail_test")
 		require.Equal(t, before, count())
 		exec(`ALTER TABLE analytics_events DROP CONSTRAINT fail_test`)
+	})
+
+	t.Run("Punk token to Trekker events by course code", func(t *testing.T) {
+		exec(`INSERT INTO courses(code,display_name) VALUES ('DE26_test-1','Integration')`)
+		exec(`INSERT INTO labs(course_id,code,display_name) SELECT id,'intro','Intro' FROM courses WHERE code='DE26_test-1'`)
+		handler, err := tokens.NewHandler(db, "service-secret")
+		require.NoError(t, err)
+		mux.Handle(tokens.Path, handler)
+		issue := func(course string) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(map[string]any{"course_code": course, "student_id": "integration.student", "telegram_id": 9001})
+			return send(tokens.Path, "service-secret", "application/json", string(body))
+		}
+		response := issue("DE26_test-1")
+		require.Equal(t, 200, response.Code, response.Body.String())
+		var issued tokens.Result
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &issued))
+		require.Equal(t, "DE26_test-1", issued.CourseCode)
+		require.True(t, issued.Created)
+		require.NotContains(t, response.Body.String(), `"course_id"`)
+		event := receipt(send("/api/v2/courses/DE26_test-1/labs/intro/events", issued.Token, "application/json", `{"event_type":"100_lab_finish","_run_id":"integration"}`))
+		var enrollmentID, labID int64
+		var student, course string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT e.id,l.id,e.student_id,c.code FROM analytics_events a
+   JOIN enrollments e ON e.id=a.enrollment_id JOIN courses c ON c.id=a.course_id JOIN labs l ON l.id=a.lab_id WHERE a.id=$1`, event.EventID).Scan(&enrollmentID, &labID, &student, &course))
+		require.Equal(t, "integration.student", student)
+		require.Equal(t, "DE26_test-1", course)
+		require.Equal(t, 403, send(path, issued.Token, "application/json", valid).Code)
+		exec(`UPDATE courses SET code='DE27' WHERE code='DE26_test-1'`)
+		require.Equal(t, 404, issue("DE26_test-1").Code)
+		repeated := issue("DE27")
+		require.Equal(t, 200, repeated.Code)
+		var after tokens.Result
+		require.NoError(t, json.Unmarshal(repeated.Body.Bytes(), &after))
+		require.Equal(t, "DE27", after.CourseCode)
+		require.Equal(t, issued.Token, after.Token)
+		require.False(t, after.Created)
+		require.Equal(t, 403, send("/api/v2/courses/DE26_test-1/labs/intro/events", issued.Token, "application/json", valid).Code)
+		receipt(send("/api/v2/courses/DE27/labs/intro/events", issued.Token, "application/json", valid))
+		finish, err := FirstFinish(ctx, db, enrollmentID, labID)
+		require.NoError(t, err)
+		require.Equal(t, event.EventID, finish.EventID)
 	})
 }

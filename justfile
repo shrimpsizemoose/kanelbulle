@@ -54,4 +54,8 @@ db-course-codes:
 
 # Require numeric Telegram bindings and remove obsolete username matching.
 db-pank-enrollments:
-	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/003_pank_enrollments.sql
+	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/003_punk_enrollments.sql
+
+# Set the default prefix for existing courses; existing tokens remain unchanged.
+db-token-prefix:
+	@psql --dbname="${KANELBULLE_DATABASE_URL:?Set KANELBULLE_DATABASE_URL explicitly}" -X --set=ON_ERROR_STOP=1 --single-transaction --file=sql/004_course_token_prefix.sql

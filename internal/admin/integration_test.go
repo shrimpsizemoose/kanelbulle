@@ -40,7 +40,7 @@ func TestCoursesPostgres(t *testing.T) {
 
 	handler := NewHandler(db)
 	post := func(code, name string) *httptest.ResponseRecorder {
-		body := url.Values{"code": {code}, "name": {name}}.Encode()
+		body := url.Values{"code": {code}, "name": {name}, "token_prefix": {"knb2-"}}.Encode()
 		r := httptest.NewRequest("POST", "https://admin.example/admin", strings.NewReader(body))
 		r.Header.Set("Origin", "https://admin.example")
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -75,7 +75,7 @@ func TestCoursesPostgres(t *testing.T) {
 		mux := http.NewServeMux()
 		mux.Handle("/admin/courses/{course_code}", NewCourseHandler(db))
 		request := func(method, id, code, name, origin string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest(method, "https://admin.example/admin/courses/"+id, strings.NewReader(url.Values{"code": {code}, "name": {name}}.Encode()))
+			r := httptest.NewRequest(method, "https://admin.example/admin/courses/"+id, strings.NewReader(url.Values{"code": {code}, "name": {name}, "token_prefix": {"knb2-"}}.Encode()))
 			r.Header.Set("Origin", origin)
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			w := httptest.NewRecorder()
@@ -139,7 +139,7 @@ func TestCoursesPostgres(t *testing.T) {
 		require.Contains(t, source.Body.String(), "code: Y26")
 		snapshot := func() string {
 			c := course{}
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT code,display_name FROM courses WHERE id=$1`, courseID).Scan(&c.Code, &c.Name))
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT code,display_name,token_prefix FROM courses WHERE id=$1`, courseID).Scan(&c.Code, &c.Name, &c.TokenPrefix))
 			rows, err := db.QueryContext(ctx, `SELECT id,code,display_name FROM labs WHERE course_id=$1 ORDER BY code`, courseID)
 			require.NoError(t, err)
 			labs, err := scanLabs(rows)
@@ -147,7 +147,7 @@ func TestCoursesPostgres(t *testing.T) {
 			return documentVersion(encodeCourse(c, labs))
 		}
 		version := snapshot()
-		proposed := fmt.Sprintf("code: Y27\nname: After\nlabs:\n - {id: %d, code: renamed, name: Renamed}\n - {code: new, name: New}\n", labID)
+		proposed := fmt.Sprintf("code: Y27\ntoken_prefix: npl-rt1-\nname: After\nlabs:\n - {id: %d, code: renamed, name: Renamed}\n - {code: new, name: New}\n", labID)
 
 		preview := request("/admin/courses/Y26", "yaml-preview", proposed, "", true)
 		require.Equal(t, 200, preview.Code)
@@ -163,6 +163,9 @@ func TestCoursesPostgres(t *testing.T) {
 		require.Equal(t, "Keep", title)
 		applied := request("/admin/courses/Y26", "yaml-apply", proposed, version, false)
 		require.Equal(t, 303, applied.Code)
+		var prefix string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT token_prefix FROM courses WHERE id=$1`, courseID).Scan(&prefix))
+		require.Equal(t, "npl-rt1-", prefix)
 		require.Equal(t, "/admin/courses/Y27", applied.Header().Get("Location"))
 		require.Equal(t, 404, request("/admin/courses/Y26", "", "", "", false).Code)
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM labs WHERE course_id=$1`, courseID).Scan(&count))
@@ -179,20 +182,20 @@ func TestCoursesPostgres(t *testing.T) {
 		currentVersion := snapshot()
 		_, err = db.ExecContext(ctx, `ALTER TABLE labs ADD CONSTRAINT reject_failure CHECK(code <> 'failure')`)
 		require.NoError(t, err)
-		failed := request("/admin/courses/Y27", "yaml-apply", "code: Y28\nname: Broken\nlabs:\n - {code: failure, name: Failure}", currentVersion, false)
+		failed := request("/admin/courses/Y27", "yaml-apply", "code: Y28\ntoken_prefix: knb2-\nname: Broken\nlabs:\n - {code: failure, name: Failure}", currentVersion, false)
 		require.Contains(t, failed.Body.String(), "Ничего не применено")
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT code FROM courses WHERE id=$1`, courseID).Scan(&title))
 		require.Equal(t, "Y27", title)
 		var storedCode string
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT code FROM labs WHERE id=$1`, labID).Scan(&storedCode))
 		require.Equal(t, "renamed", storedCode)
-		unknown := request("/admin/courses/Y27", "yaml-preview", "code: Y27\nname: After\nlabs:\n - {id: 999999, code: unknown, name: Unknown}", "", true)
+		unknown := request("/admin/courses/Y27", "yaml-preview", "code: Y27\ntoken_prefix: knb2-\nname: After\nlabs:\n - {id: 999999, code: unknown, name: Unknown}", "", true)
 		require.Contains(t, unknown.Body.String(), "не принадлежит этому курсу")
 		var foreignID int64
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM labs WHERE course_id<>$1 LIMIT 1`, courseID).Scan(&foreignID))
-		foreign := request("/admin/courses/Y27", "yaml-preview", fmt.Sprintf("code: Y27\nname: After\nlabs:\n - {id: %d, code: foreign, name: Foreign}", foreignID), "", true)
+		foreign := request("/admin/courses/Y27", "yaml-preview", fmt.Sprintf("code: Y27\ntoken_prefix: knb2-\nname: After\nlabs:\n - {id: %d, code: foreign, name: Foreign}", foreignID), "", true)
 		require.Contains(t, foreign.Body.String(), "не принадлежит этому курсу")
-		noID := request("/admin/courses/Y27", "yaml-preview", "code: Y27\nname: After\nlabs:\n - {code: renamed, name: Existing}", "", true)
+		noID := request("/admin/courses/Y27", "yaml-preview", "code: Y27\ntoken_prefix: knb2-\nname: After\nlabs:\n - {code: renamed, name: Existing}", "", true)
 		require.Contains(t, noID.Body.String(), "уже занят")
 		deleteRequest := func(code string, id int64, confirm, origin string) *httptest.ResponseRecorder {
 			r := httptest.NewRequest("POST", "https://admin.example/admin/courses/Y27/labs/"+code, strings.NewReader(url.Values{"lab_id": {fmt.Sprint(id)}, "confirm": {confirm}}.Encode()))
@@ -214,7 +217,7 @@ func TestCoursesPostgres(t *testing.T) {
 		require.Contains(t, withEvents.Body.String(), "Удаление недоступно")
 		require.NotContains(t, withEvents.Body.String(), "type=\"submit\"")
 		// Renaming keeps the lab ID referenced by the finish event.
-		rename := fmt.Sprintf("code: Y27\nname: After\nlabs:\n - {id: %d, code: final_name, name: Final}", labID)
+		rename := fmt.Sprintf("code: Y27\ntoken_prefix: knb2-\nname: After\nlabs:\n - {id: %d, code: final_name, name: Final}", labID)
 		require.Equal(t, 303, request("/admin/courses/Y27", "yaml-apply", rename, snapshot(), false).Code)
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT l.code FROM analytics_events e JOIN labs l ON l.id=e.lab_id WHERE e.lab_id=$1`, labID).Scan(&storedCode))
 		require.Equal(t, "final_name", storedCode)

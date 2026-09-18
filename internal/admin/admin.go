@@ -25,22 +25,26 @@ var templates = template.Must(template.ParseFS(pages, "*.html"))
 
 var codePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+var tokenPrefixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,30}-$`)
+
 type course struct {
-	ID   int64
-	Code string
-	Name string
+	TokenPrefix string
+	ID          int64
+	Code        string
+	Name        string
 }
 
 type pageData struct {
-	HasEvents bool
-	YAML      yamlPanel
-	Lab       *lab
-	Course    *course
-	Labs      []lab
-	Courses   []course
-	Code      string
-	Name      string
-	Error     string
+	TokenPrefix string
+	HasEvents   bool
+	YAML        yamlPanel
+	Lab         *lab
+	Course      *course
+	Labs        []lab
+	Courses     []course
+	Code        string
+	Name        string
+	Error       string
 }
 
 func NewHandler(db *sql.DB) http.Handler {
@@ -48,18 +52,19 @@ func NewHandler(db *sql.DB) http.Handler {
 		if !readRequest(w, r) {
 			return
 		}
-		data := pageData{}
+		data := pageData{TokenPrefix: "knb2-"}
 		status := http.StatusOK
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		if r.Method == http.MethodPost {
 			data.Code = strings.TrimSpace(r.PostForm.Get("code"))
 			data.Name = strings.TrimSpace(r.PostForm.Get("name"))
-			if !codePattern.MatchString(data.Code) || !validText(data.Name, 200) {
-				data.Error = "Код: 1–64 латинских буквы, цифры, дефисы или подчёркивания. Название: 1–200 символов."
+			data.TokenPrefix = r.PostForm.Get("token_prefix")
+			if !codePattern.MatchString(data.Code) || !validText(data.Name, 200) || !tokenPrefixPattern.MatchString(data.TokenPrefix) {
+				data.Error = "Код: 1–64 латинских буквы, цифры, дефисы или подчёркивания. Название: 1–200 символов. Префикс: 2–32 латинских буквы, цифры или дефисы; начинается с буквы или цифры, заканчивается дефисом."
 				status = http.StatusBadRequest
 			} else {
-				_, err := db.ExecContext(ctx, `INSERT INTO courses(code, display_name) VALUES ($1,$2)`, data.Code, data.Name)
+				_, err := db.ExecContext(ctx, `INSERT INTO courses(code, display_name, token_prefix) VALUES ($1,$2,$3)`, data.Code, data.Name, data.TokenPrefix)
 				var pgErr *pq.Error
 				switch {
 				case err == nil:
@@ -75,7 +80,7 @@ func NewHandler(db *sql.DB) http.Handler {
 				}
 			}
 		}
-		rows, err := db.QueryContext(ctx, `SELECT id, code, display_name FROM courses ORDER BY code`)
+		rows, err := db.QueryContext(ctx, `SELECT id, code, display_name, token_prefix FROM courses ORDER BY code`)
 		if err != nil {
 			log.Print("admin: cannot load courses")
 			http.Error(w, "Cannot load courses", http.StatusInternalServerError)
@@ -85,7 +90,7 @@ func NewHandler(db *sql.DB) http.Handler {
 
 		for rows.Next() {
 			var c course
-			if err := rows.Scan(&c.ID, &c.Code, &c.Name); err != nil {
+			if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.TokenPrefix); err != nil {
 				http.Error(w, "Cannot load courses", http.StatusInternalServerError)
 				return
 			}

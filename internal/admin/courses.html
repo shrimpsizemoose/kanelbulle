@@ -10,6 +10,7 @@
         <form method="post" action="/admin">
           <label>Код курса<input name="code" value="{{.Code}}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required placeholder="DE26" spellcheck="false"></label>
           <label>Название<input name="name" value="{{.Name}}" maxlength="200" required placeholder="Инженерия данных"></label>
+          <label>Префикс токенов<input name="token_prefix" value="{{.TokenPrefix}}" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,30}-" required placeholder="npl-rt1-" spellcheck="false"></label>
           <button type="submit">Создать курс</button>
         </form>
       </details>

@@ -56,6 +56,8 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		require.Equal(t, 200, res.Code, res.Body.String())
 		var result Result
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &result))
+		require.NotEmpty(t, result.CourseCode)
+		require.NotContains(t, res.Body.String(), `"course_id"`)
 		return result
 	}
 	exec := func(query string, args ...any) {
@@ -70,17 +72,18 @@ func TestTokenEndpointPostgres(t *testing.T) {
 	exec(`INSERT INTO courses(code,display_name) VALUES ('A','A'),('B','B')`)
 
 	t.Run("first enrollment and stable token", func(t *testing.T) {
-		first := decode(t, post(`{"course_id":1,"telegram_id":101,"student_id":"ivan"}`))
+		first := decode(t, post(`{"course_code":"A","telegram_id":101,"student_id":"ivan"}`))
 		require.True(t, first.Created)
+		require.Equal(t, "A", first.CourseCode)
 		require.Equal(t, "ivan", first.StudentID)
-		require.Regexp(t, `^knb2_[0-9a-f]{64}$`, first.Token)
+		require.Regexp(t, `^knb2-[1-9A-HJ-NP-Za-km-z]{4}(-[1-9A-HJ-NP-Za-km-z]{4}){10}$`, first.Token)
 		var created time.Time
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT created_at FROM student_tokens WHERE token=$1`, first.Token).Scan(&created))
 		// The complete identity must match on every request.
-		second := decode(t, post(`{"course_id":1,"telegram_id":101,"student_id":"ivan"}`))
+		second := decode(t, post(`{"course_code":"A","telegram_id":101,"student_id":"ivan"}`))
 		require.False(t, second.Created)
 		require.Equal(t, first.Token, second.Token)
-		third := decode(t, post(`{"course_id":1,"student_id":"ivan","telegram_id":101}`))
+		third := decode(t, post(`{"course_code":"A","student_id":"ivan","telegram_id":101}`))
 		require.Equal(t, first.Token, third.Token)
 		var after, last time.Time
 		var requests int
@@ -88,15 +91,31 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		require.Equal(t, created, after)
 		require.False(t, last.Before(created))
 		require.Equal(t, 3, requests)
-		other := decode(t, post(`{"course_id":2,"student_id":"ivan","telegram_id":101}`))
+		other := decode(t, post(`{"course_code":"B","student_id":"ivan","telegram_id":101}`))
 		require.True(t, other.Created)
+		require.Equal(t, "B", other.CourseCode)
 		require.Equal(t, "ivan", other.StudentID)
 		require.NotEqual(t, first.Token, other.Token)
 	})
+	t.Run("prefix changes only affect new tokens", func(t *testing.T) {
+		exec(`INSERT INTO courses(code,display_name,token_prefix) VALUES ('PREFIX','Prefix','npl-rt1-')`)
+		body := `{"course_code":"PREFIX","student_id":"one","telegram_id":901}`
+		first := decode(t, post(body))
+		require.Regexp(t, `^npl-rt1-[1-9A-HJ-NP-Za-km-z]{4}(-[1-9A-HJ-NP-Za-km-z]{4}){10}$`, first.Token)
+		exec(`UPDATE courses SET token_prefix='next-' WHERE code='PREFIX'`)
+		require.Equal(t, first.Token, decode(t, post(body)).Token)
+		second := decode(t, post(`{"course_code":"PREFIX","student_id":"two","telegram_id":902}`))
+		require.True(t, strings.HasPrefix(second.Token, "next-"))
+		legacy := "knb2_" + strings.Repeat("a", 64)
+		exec(`UPDATE student_tokens SET token=$1 WHERE token=$2`, legacy, first.Token)
+		require.Equal(t, legacy, decode(t, post(body)).Token)
+	})
+
 	t.Run("existing enrollment without token", func(t *testing.T) {
 		exec(`INSERT INTO enrollments(course_id,student_id,telegram_id) VALUES (1,'existing',606)`)
-		first := decode(t, post(`{"course_id":1,"student_id":"existing","telegram_id":606}`))
+		first := decode(t, post(`{"course_code":"A","student_id":"existing","telegram_id":606}`))
 		require.True(t, first.Created)
+		require.Equal(t, "A", first.CourseCode)
 		require.Equal(t, 1, count(`SELECT count(*) FROM enrollments WHERE student_id='existing'`))
 	})
 	t.Run("concurrent requests create exactly one token", func(t *testing.T) {
@@ -104,7 +123,7 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		start := make(chan struct{})
 		results := make(chan *httptest.ResponseRecorder, n)
 		for i := 0; i < n; i++ {
-			go func() { <-start; results <- post(`{"course_id":1,"telegram_id":202,"student_id":"parallel"}`) }()
+			go func() { <-start; results <- post(`{"course_code":"A","telegram_id":202,"student_id":"parallel"}`) }()
 		}
 		close(start)
 		var token string
@@ -131,7 +150,7 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		for _, id := range []int64{303, 304} {
 			go func(id int64) {
 				<-start
-				results <- post(fmt.Sprintf(`{"course_id":1,"telegram_id":%d,"student_id":"race"}`, id))
+				results <- post(fmt.Sprintf(`{"course_code":"A","telegram_id":%d,"student_id":"race"}`, id))
 			}(id)
 		}
 		close(start)
@@ -158,7 +177,7 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		for _, student := range []string{"left", "right"} {
 			go func(student string) {
 				<-start
-				results <- post(fmt.Sprintf(`{"course_id":1,"telegram_id":400,"student_id":%q}`, student))
+				results <- post(fmt.Sprintf(`{"course_code":"A","telegram_id":400,"student_id":%q}`, student))
 			}(student)
 		}
 		close(start)
@@ -186,11 +205,11 @@ func TestTokenEndpointPostgres(t *testing.T) {
 			status int
 			code   string
 		}{
-			{`{"course_id":999,"telegram_id":9,"student_id":"new"}`, 404, "course_not_found"},
-			{`{"course_id":1,"telegram_id":9}`, 400, "invalid_request"},
-			{`{"course_id":1,"telegram_id":101,"student_id":"different"}`, 409, "binding_conflict"},
-			{`{"course_id":1,"telegram_id":9,"student_id":"ivan"}`, 409, "binding_conflict"},
-			{`{"course_id":1,"telegram_id":202,"student_id":"ivan"}`, 409, "binding_conflict"},
+			{`{"course_code":"missing","telegram_id":9,"student_id":"new"}`, 404, "course_not_found"},
+			{`{"course_code":"A","telegram_id":9}`, 400, "invalid_request"},
+			{`{"course_code":"A","telegram_id":101,"student_id":"different"}`, 409, "binding_conflict"},
+			{`{"course_code":"A","telegram_id":9,"student_id":"ivan"}`, 409, "binding_conflict"},
+			{`{"course_code":"A","telegram_id":202,"student_id":"ivan"}`, 409, "binding_conflict"},
 		} {
 			res := post(tc.body)
 			require.Equal(t, tc.status, res.Code)
@@ -203,15 +222,15 @@ func TestTokenEndpointPostgres(t *testing.T) {
 	})
 	t.Run("failed token insert rolls back enrollment and hides database error", func(t *testing.T) {
 		// NOT VALID preserves existing rows but rejects newly generated tokens.
-		exec(`ALTER TABLE student_tokens ADD CONSTRAINT simulate_failure CHECK (token NOT LIKE 'knb2_%') NOT VALID`)
-		res := post(`{"course_id":1,"telegram_id":505,"student_id":"rollback"}`)
+		exec(`ALTER TABLE student_tokens ADD CONSTRAINT simulate_failure CHECK (token NOT LIKE 'knb2-%') NOT VALID`)
+		res := post(`{"course_code":"A","telegram_id":505,"student_id":"rollback"}`)
 		require.Equal(t, 500, res.Code)
 		require.Contains(t, res.Body.String(), "internal_error")
-		require.NotContains(t, res.Body.String(), "knb2_")
+		require.NotContains(t, res.Body.String(), "knb2-")
 		require.NotContains(t, res.Body.String(), "simulate_failure")
 		require.NotContains(t, res.Body.String(), "test-service")
 		require.Zero(t, count(`SELECT count(*) FROM enrollments WHERE student_id='rollback'`))
 		exec(`ALTER TABLE student_tokens DROP CONSTRAINT simulate_failure`)
-		require.True(t, decode(t, post(`{"course_id":1,"telegram_id":505,"student_id":"rollback"}`)).Created)
+		require.True(t, decode(t, post(`{"course_code":"A","telegram_id":505,"student_id":"rollback"}`)).Created)
 	})
 }

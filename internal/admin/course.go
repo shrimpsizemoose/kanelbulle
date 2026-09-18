@@ -32,7 +32,7 @@ func NewCourseHandler(db *sql.DB) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		c := course{}
-		err := db.QueryRowContext(ctx, `SELECT id, code, display_name FROM courses WHERE code=$1`, code).Scan(&c.ID, &c.Code, &c.Name)
+		err := db.QueryRowContext(ctx, `SELECT id, code, display_name, token_prefix FROM courses WHERE code=$1`, code).Scan(&c.ID, &c.Code, &c.Name, &c.TokenPrefix)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return

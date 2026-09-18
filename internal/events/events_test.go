@@ -44,7 +44,7 @@ func TestRejectBeforeDatabase(t *testing.T) {
 	}{
 		{"GET", "", 405}, {"POST", "", 401}, {"POST", "Bearer ", 401}, {"POST", "token-without-bearer", 401},
 	} {
-		req := httptest.NewRequest(tc.method, "/api/v2/courses/1/labs/01/events", strings.NewReader(`{}`))
+		req := httptest.NewRequest(tc.method, "/api/v2/courses/A/labs/01/events", strings.NewReader(`{}`))
 		req.Header.Set("Authorization", tc.auth)
 		res := httptest.NewRecorder()
 		mux.ServeHTTP(res, req)

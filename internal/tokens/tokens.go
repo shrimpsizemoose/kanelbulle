@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
+	"math/big"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var courseCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 var (
 	ErrInvalidRequest  = errors.New("invalid request")
@@ -17,20 +20,20 @@ var (
 )
 
 type Request struct {
-	CourseID   int64  `json:"course_id"`
+	CourseCode string `json:"course_code"`
 	StudentID  string `json:"student_id"`
 	TelegramID int64  `json:"telegram_id"`
 }
 
 type Result struct {
-	CourseID  int64  `json:"course_id"`
-	StudentID string `json:"student_id"`
-	Token     string `json:"token"`
-	Created   bool   `json:"created"`
+	CourseCode string `json:"course_code"`
+	StudentID  string `json:"student_id"`
+	Token      string `json:"token"`
+	Created    bool   `json:"created"`
 }
 
 func (r Request) validate() error {
-	if r.CourseID <= 0 || r.TelegramID <= 0 || r.StudentID == "" ||
+	if !courseCodePattern.MatchString(r.CourseCode) || r.TelegramID <= 0 || r.StudentID == "" ||
 		!utf8.ValidString(r.StudentID) || utf8.RuneCountInString(r.StudentID) > 128 ||
 		strings.TrimSpace(r.StudentID) != r.StudentID || strings.ContainsRune(r.StudentID, '\x00') {
 		return ErrInvalidRequest
@@ -48,8 +51,9 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 	var courseID int64
+	var prefix string
 	// Serialize issuance per course without blocking foreign-key checks.
-	err = tx.QueryRowContext(ctx, `SELECT id FROM courses WHERE id=$1 FOR NO KEY UPDATE`, req.CourseID).Scan(&courseID)
+	err = tx.QueryRowContext(ctx, `SELECT id,token_prefix FROM courses WHERE code=$1 FOR NO KEY UPDATE`, req.CourseCode).Scan(&courseID, &prefix)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Result{}, ErrCourseNotFound
 	}
@@ -57,7 +61,7 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	result := Result{CourseID: courseID, StudentID: req.StudentID}
+	result := Result{CourseCode: req.CourseCode, StudentID: req.StudentID}
 	var enrollmentID int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO enrollments(course_id,student_id,telegram_id)
   VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, courseID, req.StudentID, req.TelegramID).Scan(&enrollmentID)
@@ -76,11 +80,10 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
   request_count=request_count+1, last_requested_at=clock_timestamp()
   WHERE enrollment_id=$1 RETURNING token`, enrollmentID).Scan(&result.Token)
 	if errors.Is(err, sql.ErrNoRows) {
-		var random [32]byte
-		if _, err := rand.Read(random[:]); err != nil {
+		result.Token, err = generateToken(prefix)
+		if err != nil {
 			return Result{}, err
 		}
-		result.Token = "knb2_" + hex.EncodeToString(random[:])
 		_, err = tx.ExecContext(ctx, `INSERT INTO student_tokens(enrollment_id,token) VALUES ($1,$2)`, enrollmentID, result.Token)
 		if err != nil {
 			return Result{}, err
@@ -93,4 +96,22 @@ func Issue(ctx context.Context, db *sql.DB, req Request) (Result, error) {
 		return Result{}, err
 	}
 	return result, nil
+}
+
+func generateToken(prefix string) (string, error) {
+	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	var token strings.Builder
+	token.WriteString(prefix)
+	limit := big.NewInt(int64(len(alphabet)))
+	for i := 0; i < 44; i++ {
+		if i > 0 && i%4 == 0 {
+			token.WriteByte('-')
+		}
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		token.WriteByte(alphabet[n.Int64()])
+	}
+	return token.String(), nil
 }

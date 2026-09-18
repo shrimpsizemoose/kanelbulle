@@ -70,7 +70,7 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 		case err == nil:
 			_ = json.NewEncoder(w).Encode(result)
 		case errors.Is(err, ErrInvalidRequest):
-			writeError(w, http.StatusBadRequest, "invalid_request", "Expected positive course_id and telegram_id, and student_id of 1-128 characters without outer whitespace")
+			writeError(w, http.StatusBadRequest, "invalid_request", "Expected course_code of 1-64 ASCII letters, digits, underscores or hyphens, positive telegram_id, and student_id of 1-128 characters without outer whitespace")
 		case errors.Is(err, ErrCourseNotFound):
 			writeError(w, http.StatusNotFound, "course_not_found", "Course not found")
 		case errors.Is(err, ErrBindingConflict):
