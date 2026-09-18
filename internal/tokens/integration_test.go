@@ -233,4 +233,82 @@ func TestTokenEndpointPostgres(t *testing.T) {
 		exec(`ALTER TABLE student_tokens DROP CONSTRAINT simulate_failure`)
 		require.True(t, decode(t, post(`{"course_code":"A","telegram_id":505,"student_id":"rollback"}`)).Created)
 	})
+	t.Run("rotation", func(t *testing.T) {
+		mux.Handle(RotatePath, handler)
+		rotate := func(body string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest("POST", RotatePath, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer test-service")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			return w
+		}
+		exec(`INSERT INTO courses(code,display_name) VALUES ('ROT','Rotation')`)
+		body := `{"course_code":"ROT","student_id":"rotate","telegram_id":8001}`
+		first := decode(t, post(body))
+		exec(`UPDATE courses SET token_prefix='npl-rt1-' WHERE code='ROT'`)
+		var before string
+		state := func() string {
+			var value string
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(t)-'token')::text FROM student_tokens t JOIN enrollments e ON e.id=t.enrollment_id JOIN courses c ON c.id=e.course_id WHERE c.code='ROT'`).Scan(&value))
+			return value
+		}
+		before = state()
+		res := rotate(body)
+		replacement := decode(t, res)
+		require.NotContains(t, res.Body.String(), `"created"`)
+		require.NotContains(t, res.Body.String(), `"rotated"`)
+		require.NotEqual(t, first.Token, replacement.Token)
+		require.True(t, strings.HasPrefix(replacement.Token, "npl-rt1-"))
+		require.Equal(t, before, state())
+		require.Equal(t, replacement.Token, decode(t, post(body)).Token)
+		next := decode(t, rotate(body))
+		require.NotEqual(t, replacement.Token, next.Token)
+		exec(`INSERT INTO enrollments(course_id,student_id,telegram_id) SELECT id,'empty',8002 FROM courses WHERE code='ROT'`)
+		for _, tc := range []struct {
+			body   string
+			status int
+			code   string
+		}{
+			{`{"course_code":"MISSING","student_id":"rotate","telegram_id":8001}`, 404, "course_not_found"},
+			{`{"course_code":"ROT","student_id":"missing","telegram_id":8003}`, 404, "token_not_found"},
+			{`{"course_code":"ROT","student_id":"empty","telegram_id":8002}`, 404, "token_not_found"},
+			{`{"course_code":"ROT","student_id":"rotate","telegram_id":8003}`, 409, "binding_conflict"},
+			{`{"course_code":"ROT","student_id":"missing","telegram_id":8001}`, 409, "binding_conflict"},
+			{`{"course_code":"ROT","student_id":"rotate","telegram_id":8002}`, 409, "binding_conflict"},
+		} {
+			res := rotate(tc.body)
+			require.Equal(t, tc.status, res.Code, res.Body.String())
+			require.Contains(t, res.Body.String(), tc.code)
+		}
+		exec(`ALTER TABLE student_tokens ADD CONSTRAINT rotation_failure CHECK (token NOT LIKE 'npl-rt1-%') NOT VALID`)
+		before = state()
+		failed := rotate(body)
+		require.Equal(t, 500, failed.Code)
+		require.NotContains(t, failed.Body.String(), "npl-rt1-")
+		require.NotContains(t, failed.Body.String(), "rotation_failure")
+		require.Equal(t, before, state())
+		exec(`ALTER TABLE student_tokens DROP CONSTRAINT rotation_failure`)
+		require.Equal(t, next.Token, decode(t, post(body)).Token)
+
+		start := make(chan struct{})
+		rotations := make(chan *httptest.ResponseRecorder, 6)
+		issues := make(chan *httptest.ResponseRecorder, 6)
+		for i := 0; i < 6; i++ {
+			go func() { <-start; rotations <- rotate(body) }()
+			go func() { <-start; issues <- post(body) }()
+		}
+		close(start)
+		seen := map[string]bool{}
+		for i := 0; i < 6; i++ {
+			token := decode(t, <-rotations).Token
+			require.False(t, seen[token])
+			seen[token] = true
+			require.False(t, decode(t, <-issues).Created)
+		}
+		require.True(t, seen[decode(t, post(body)).Token])
+		require.Equal(t, 2, count(`SELECT count(*) FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE c.code='ROT'`))
+		require.Equal(t, 1, count(`SELECT count(*) FROM student_tokens t JOIN enrollments e ON e.id=t.enrollment_id JOIN courses c ON c.id=e.course_id WHERE c.code='ROT'`))
+	})
+
 }

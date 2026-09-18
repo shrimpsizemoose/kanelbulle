@@ -174,6 +174,7 @@ func TestEventEndpointPostgres(t *testing.T) {
 		handler, err := tokens.NewHandler(db, "service-secret")
 		require.NoError(t, err)
 		mux.Handle(tokens.Path, handler)
+		mux.Handle(tokens.RotatePath, handler)
 		issue := func(course string) *httptest.ResponseRecorder {
 			body, _ := json.Marshal(map[string]any{"course_code": course, "student_id": "integration.student", "telegram_id": 9001})
 			return send(tokens.Path, "service-secret", "application/json", string(body))
@@ -204,6 +205,15 @@ func TestEventEndpointPostgres(t *testing.T) {
 		require.False(t, after.Created)
 		require.Equal(t, 403, send("/api/v2/courses/DE26_test-1/labs/intro/events", issued.Token, "application/json", valid).Code)
 		receipt(send("/api/v2/courses/DE27/labs/intro/events", issued.Token, "application/json", valid))
+		rotated := send(tokens.RotatePath, "service-secret", "application/json", `{"course_code":"DE27","student_id":"integration.student","telegram_id":9001}`)
+		require.Equal(t, 200, rotated.Code)
+		var replacement tokens.RotationResult
+		require.NoError(t, json.Unmarshal(rotated.Body.Bytes(), &replacement))
+		require.Equal(t, 401, send("/api/v2/courses/DE27/labs/intro/events", issued.Token, "application/json", valid).Code)
+		newEvent := receipt(send("/api/v2/courses/DE27/labs/intro/events", replacement.Token, "application/json", valid))
+		var newEnrollment int64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT enrollment_id FROM analytics_events WHERE id=$1`, newEvent.EventID).Scan(&newEnrollment))
+		require.Equal(t, enrollmentID, newEnrollment)
 		finish, err := FirstFinish(ctx, db, enrollmentID, labID)
 		require.NoError(t, err)
 		require.Equal(t, event.EventID, finish.EventID)

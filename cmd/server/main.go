@@ -52,6 +52,7 @@ func run() error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(tokens.Path, handler)
+	mux.Handle(tokens.RotatePath, handler)
 	mux.Handle(events.Path, events.NewHandler(db))
 	mux.Handle("/admin", admin.NewHandler(db))
 	mux.Handle("GET /admin/{$}", http.RedirectHandler("/admin", http.StatusTemporaryRedirect))

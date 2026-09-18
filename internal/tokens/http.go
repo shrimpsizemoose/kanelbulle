@@ -17,6 +17,7 @@ import (
 )
 
 const Path = "/internal/v2/student-tokens"
+const RotatePath = Path + "/rotate"
 
 func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 	if strings.TrimSpace(serviceToken) == "" {
@@ -65,7 +66,12 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		result, err := Issue(ctx, db, *req)
+		var result any
+		if r.URL.Path == RotatePath {
+			result, err = Rotate(ctx, db, *req)
+		} else {
+			result, err = Issue(ctx, db, *req)
+		}
 		switch {
 		case err == nil:
 			_ = json.NewEncoder(w).Encode(result)
@@ -73,6 +79,8 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Expected course_code of 1-64 ASCII letters, digits, underscores or hyphens, positive telegram_id, and student_id of 1-128 characters without outer whitespace")
 		case errors.Is(err, ErrCourseNotFound):
 			writeError(w, http.StatusNotFound, "course_not_found", "Course not found")
+		case errors.Is(err, ErrTokenNotFound):
+			writeError(w, http.StatusNotFound, "token_not_found", "Student token not found")
 		case errors.Is(err, ErrBindingConflict):
 			writeError(w, http.StatusConflict, "binding_conflict", "Student ID or Telegram ID is already bound to a different enrollment")
 		default:

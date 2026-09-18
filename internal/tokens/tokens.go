@@ -15,6 +15,7 @@ var courseCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 var (
 	ErrInvalidRequest  = errors.New("invalid request")
+	ErrTokenNotFound   = errors.New("token not found")
 	ErrCourseNotFound  = errors.New("course not found")
 	ErrBindingConflict = errors.New("Student and Telegram IDs conflict with an existing enrollment")
 )

@@ -46,22 +46,24 @@ func TestRequestValidation(t *testing.T) {
 		{"long student", "POST", "Bearer service-secret", "application/json", `{"course_code":"A","telegram_id":123,"student_id":"` + strings.Repeat("я", 129) + `"}`, 400, "invalid_request"},
 		{"oversized", "POST", "Bearer service-secret", "application/json", valid + strings.Repeat(" ", 4096), 413, "request_too_large"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, Path, strings.NewReader(tc.body))
-			req.Header.Set("Authorization", tc.auth)
-			req.Header.Set("Content-Type", tc.contentType)
-			res := httptest.NewRecorder()
-			handler.ServeHTTP(res, req)
-			require.Equal(t, tc.status, res.Code)
-			require.Contains(t, res.Body.String(), `"code":"`+tc.code+`"`)
-			require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
-			require.Equal(t, "application/json", res.Header().Get("Content-Type"))
-			require.NotContains(t, res.Body.String(), "service-secret")
-			require.NotContains(t, res.Body.String(), "knb2_student")
-			if tc.status == http.StatusMethodNotAllowed {
-				require.Equal(t, "POST", res.Header().Get("Allow"))
-			}
-		})
+		for _, path := range []string{Path, RotatePath} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))
+				req.Header.Set("Authorization", tc.auth)
+				req.Header.Set("Content-Type", tc.contentType)
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				require.Equal(t, tc.status, res.Code)
+				require.Contains(t, res.Body.String(), `"code":"`+tc.code+`"`)
+				require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+				require.Equal(t, "application/json", res.Header().Get("Content-Type"))
+				require.NotContains(t, res.Body.String(), "service-secret")
+				require.NotContains(t, res.Body.String(), "knb2_student")
+				if tc.status == http.StatusMethodNotAllowed {
+					require.Equal(t, "POST", res.Header().Get("Allow"))
+				}
+			})
+		}
 	}
 }
 
