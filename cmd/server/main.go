@@ -51,6 +51,7 @@ func run() error {
 		return err
 	}
 	mux := http.NewServeMux()
+	mux.Handle("GET /healthz", healthHandler(db.PingContext))
 	mux.Handle(tokens.Path, handler)
 	mux.Handle(tokens.RotatePath, handler)
 	mux.Handle(events.Path, events.NewHandler(db))
