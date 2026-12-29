@@ -15,6 +15,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/shrimpsizemoose/kanelbulle/internal/admin"
 	"github.com/shrimpsizemoose/kanelbulle/internal/events"
+	"github.com/shrimpsizemoose/kanelbulle/internal/progress"
 	"github.com/shrimpsizemoose/kanelbulle/internal/tokens"
 )
 
@@ -50,10 +51,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	progressHandler, err := progress.NewHandler(db, credential)
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", healthHandler(db.PingContext))
 	mux.Handle(tokens.Path, handler)
 	mux.Handle(tokens.RotatePath, handler)
+	mux.Handle(progress.Path, progressHandler)
 	mux.Handle(events.Path, events.NewHandler(db))
 	mux.Handle("/admin", admin.NewHandler(db))
 	mux.Handle("GET /admin/{$}", http.RedirectHandler("/admin", http.StatusTemporaryRedirect))

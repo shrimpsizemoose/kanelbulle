@@ -3,27 +3,25 @@ package tokens
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
-	"strings"
 	"time"
+
+	"github.com/shrimpsizemoose/kanelbulle/internal/serviceauth"
 )
 
 const Path = "/internal/v2/student-tokens"
 const RotatePath = Path + "/rotate"
 
 func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
-	if strings.TrimSpace(serviceToken) == "" {
-		return nil, fmt.Errorf("service token is required")
+	validBearer, err := serviceauth.NewBearer(serviceToken)
+	if err != nil {
+		return nil, err
 	}
-	expected := sha256.Sum256([]byte("Bearer " + serviceToken))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -32,8 +30,7 @@ func NewHandler(db *sql.DB, serviceToken string) (http.Handler, error) {
 			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use POST")
 			return
 		}
-		supplied := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-		if subtle.ConstantTimeCompare(expected[:], supplied[:]) != 1 {
+		if !validBearer(r.Header.Get("Authorization")) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Invalid service credentials")
 			return
